@@ -31,7 +31,7 @@ import 'package:provider/provider.dart';
 import 'package:sizer/sizer.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   LoggingService.create();
@@ -41,7 +41,7 @@ void main() async {
     databaseFactory = databaseFactoryFfi;
   } else if (Platform.isAndroid) {
     ForegroundSyncService.initialize();
-  } else {
+  } else if (!Platform.isIOS) {
     Logger().e('Dana wallet is not supported on this platform');
     exit(1);
   }
@@ -85,9 +85,9 @@ void main() async {
     final blindbitUrl = await SettingsRepository.instance.getBlindbitUrl() ??
         network.defaultBlindbitUrl;
 
-    chainState.initialize(network);
+    chainState.initialize(network, blindbitUrl);
 
-    await chainState.connect(blindbitUrl);
+    await chainState.connect();
 
     final addressRegistrationNeeded =
         await walletState.checkDanaAddressRegistrationNeeded();

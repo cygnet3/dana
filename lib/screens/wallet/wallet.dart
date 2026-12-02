@@ -2,12 +2,14 @@ import 'package:bitcoin_ui/bitcoin_ui.dart';
 import 'package:danawallet/constants.dart';
 import 'package:danawallet/data/enums/amount_display_unit.dart';
 import 'package:danawallet/data/models/bip353_address.dart';
+import 'package:danawallet/data/models/contact.dart';
 import 'package:danawallet/extensions/api_amount.dart';
 import 'package:danawallet/extensions/payment_code.dart';
 import 'package:danawallet/extensions/network.dart';
 import 'package:danawallet/generated/rust/api/structs/amount.dart';
 import 'package:danawallet/data/models/recorded_transaction.dart';
 import 'package:danawallet/global_functions.dart';
+import 'package:danawallet/screens/home/user_overview.dart';
 import 'package:danawallet/widgets/sheets/app_bottom_sheet_shell.dart';
 import 'package:danawallet/widgets/sheets/sheet_handle_bar.dart';
 import 'package:danawallet/widgets/sheets/show_app_bottom_sheet.dart';
@@ -68,56 +70,6 @@ class WalletScreenState extends State<WalletScreen> {
           color: Bitcoin.neutral7,
         )
       ],
-    );
-  }
-
-  Widget buildDanaAddressBanner(Bip353Address danaAddress) {
-    return GestureDetector(
-      onTap: () {
-        Clipboard.setData(ClipboardData(text: danaAddress.toString()));
-        HapticFeedback.lightImpact();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                Icon(Icons.check_circle, color: Bitcoin.white, size: 16),
-                const SizedBox(width: 8),
-                const Text('Dana address copied to clipboard'),
-              ],
-            ),
-            backgroundColor: Bitcoin.green.withValues(alpha: 0.8),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: Bitcoin.blue.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Bitcoin.blue.withValues(alpha: 0.2)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                children: [
-                  Text(
-                    'Your Dana Address',
-                    style: BitcoinTextStyle.body4(Bitcoin.neutral7).copyWith(
-                        fontFamily: 'Inter', fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 8),
-                  danaAddress.asRichText(15.0),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Icon(Icons.copy,
-                size: 16, color: Bitcoin.blue.withValues(alpha: 0.6)),
-          ],
-        ),
-      ),
     );
   }
 
@@ -263,14 +215,7 @@ class WalletScreenState extends State<WalletScreen> {
             final contact =
                 contactsState.getContactByPaymentCode(silentPaymentCode);
             if (contact != null) {
-              leadingWidget = CircleAvatar(
-                  radius: 20,
-                  backgroundColor: contact.avatarColor,
-                  child: Text(
-                    contact.displayNameInitial ?? '?',
-                    style: BitcoinTextStyle.body4(Bitcoin.white)
-                        .apply(fontWeightDelta: 2),
-                  ));
+              leadingWidget = contact.avatar(20);
               title = contact.displayName;
             }
           }
@@ -602,21 +547,33 @@ class WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  AppBar buildAppBar(Color networkColor) {
+  AppBar buildAppBar(Contact youContact, Color networkColor) {
     return AppBar(
+      toolbarHeight: 70,
+      leading: isLiveEnv
+          ? null
+          : Center(
+              child: Image(
+              width: 45.0,
+              height: 45.0,
+              fit: BoxFit.fitHeight,
+              image: const AssetImage("icons/3.0x/bitcoin_circle.png",
+                  package: "bitcoin_ui"),
+              color: networkColor,
+            )),
       forceMaterialTransparency: true,
       title: Row(
         children: [
           const Spacer(),
-          SizedBox(
-              height: 30.0,
-              width: 30.0,
-              child: Image(
-                fit: BoxFit.contain,
-                image: const AssetImage("icons/3.0x/bitcoin_circle.png",
-                    package: "bitcoin_ui"),
-                color: networkColor,
-              )),
+          GestureDetector(
+              onTap: () => showAppBottomSheet(
+                  context: context,
+                  builder: (_) => AppBottomSheetShell(
+                        child: UserOverviewScreen(
+                          youContact: youContact,
+                        ),
+                      )),
+              child: Center(child: youContact.avatar(20))),
         ],
       ),
     );
@@ -625,11 +582,14 @@ class WalletScreenState extends State<WalletScreen> {
   @override
   Widget build(BuildContext context) {
     final walletState = Provider.of<WalletState>(context);
+    final contacts = Provider.of<ContactsState>(context, listen: false);
     final exchangeRate = Provider.of<FiatExchangeRateState>(context);
     final syncProgress = Provider.of<SyncProgressState>(context);
     final chainState = Provider.of<ChainState>(context);
     final displayPreference = Provider.of<DisplayPreferencesState>(context);
     final danaAddress = walletState.danaAddress;
+
+    final youContact = contacts.getYouContact();
 
     Amount amount = walletState.amount + walletState.unconfirmedChange;
 
@@ -642,7 +602,7 @@ class WalletScreenState extends State<WalletScreen> {
     bool showFundingScreen = isBalanceZero && !hasTransactionHistory;
 
     return MainScreenSkeleton(
-      appBar: buildAppBar(walletState.network.toColor),
+      appBar: buildAppBar(youContact, walletState.network.toColor),
       body: showFundingScreen
           ? buildFundingScreen(
               walletState.receivePaymentCode.encode(),
@@ -671,8 +631,6 @@ class WalletScreenState extends State<WalletScreen> {
                 buildAmountDisplay(amount, exchangeRate,
                     displayPreference.amountDisplayUnit, displayPreference),
                 const SizedBox(height: 20.0),
-                // Show Dana address banner if available
-                if (danaAddress != null) buildDanaAddressBanner(danaAddress),
                 const Spacer(),
                 buildTransactionHistory(walletState.transactions, exchangeRate,
                     displayPreference.amountDisplayUnit, displayPreference),
