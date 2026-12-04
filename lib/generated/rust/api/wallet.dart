@@ -16,7 +16,8 @@ import 'structs/silent_payment_code.dart';
 import 'structs/unsigned_transaction.dart';
 import 'wallet/setup.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `SecretKeyHex`, `SpendKeyTag`, `SpendKeyVisitor`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `deserialize`, `drop`, `eq`, `eq`, `expecting`, `fmt`, `fmt`, `fmt`, `from`, `from`, `serialize`, `serialize`, `visit_enum`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ApiScanKey>>
 abstract class ApiScanKey implements RustOpaqueInterface {
