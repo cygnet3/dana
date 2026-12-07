@@ -1,0 +1,1 @@
+A bitcoin wallet for accepting donations
