@@ -5,6 +5,7 @@ import 'package:danawallet/generated/rust/api/structs/amount.dart';
 import 'package:danawallet/generated/rust/api/structs/outpoint.dart';
 import 'package:danawallet/generated/rust/api/structs/recipient.dart';
 import 'package:danawallet/repositories/database_helper.dart';
+import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -15,7 +16,19 @@ class TransactionsRepository {
   // singleton
   static final instance = TransactionsRepository._();
 
-  Future<Database> get _db async => await DatabaseHelper.instance.database;
+  /// test seam: when set, unit tests source the database from here instead of
+  /// the DatabaseHelper singleton (which needs the asset bundle). Mirrors the
+  /// seam on OwnedOutputsRepository/FrigateCandidatesRepository.
+  @visibleForTesting
+  static Future<Database> Function()? testDatabaseOverride;
+
+  Future<Database> get _db async {
+    final override = testDatabaseOverride;
+    if (override != null) {
+      return override();
+    }
+    return DatabaseHelper.instance.database;
+  }
 
   Future<void> reset() async {
     final db = await _db;
@@ -134,6 +147,20 @@ class TransactionsRepository {
     return result;
   }
 
+  /// True when any outgoing transaction already records this outpoint as
+  /// spent. Dedupe guard for a re-delivered `Spent` event (a re-subscribe's
+  /// history sweep re-detects the same spend) — B3.4: counted exactly once.
+  Future<bool> isOutpointSpent(String txid, int vout) async {
+    final db = await _db;
+    final rows = await db.rawQuery('''
+      SELECT 1
+      FROM tx_spent_outpoints
+      WHERE outpoint_txid = ? AND outpoint_vout = ?
+      LIMIT 1
+    ''', [txid, vout]);
+    return rows.isNotEmpty;
+  }
+
   /// Get all transactions for UI display.
   Future<List<RecordedTransaction>> getAllTransactions(
       String receiveCode, String changeCode) async {
@@ -232,10 +259,14 @@ class TransactionsRepository {
   }
 
   /// Add an incoming transaction.
+  ///
+  /// [confirmationBlockhash] is nullable: the frigate confirmation monitor
+  /// graduates from the electrum history leg, which carries the
+  /// confirmation height but no blockhash (the column is nullable).
   Future<void> addIncomingTransaction({
     required String txid,
     required int confirmationHeight,
-    required String confirmationBlockhash,
+    required String? confirmationBlockhash,
   }) async {
     final db = await _db;
     await db.rawInsert('''

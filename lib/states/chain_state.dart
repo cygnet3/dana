@@ -4,6 +4,7 @@ import 'package:danawallet/extensions/network.dart';
 import 'package:danawallet/generated/rust/api/chain.dart';
 import 'package:danawallet/generated/rust/api/structs/network.dart';
 import 'package:danawallet/repositories/mempool_api_repository.dart';
+import 'package:danawallet/repositories/settings_repository.dart';
 import 'package:danawallet/services/chain_poller.dart';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
@@ -21,6 +22,25 @@ class ChainState extends ChangeNotifier {
   String? _blindbitUrl;
   int? _tip;
 
+  /// B4.5: the highest tip forwarded by the backend's scanner session
+  /// ([applyServiceTip]). The blindbit poll ([updateChainTip]) never
+  /// regresses the displayed tip below this floor.
+  int? _serviceTipFloor;
+
+  /// Which scanner the UI should treat as the chain-tip source (B5.5).
+  /// The sync host updates this when the committed backend changes.
+  /// Independent of the B4.5 floor above: the floor guards tip regression,
+  /// this names the tip SOURCE (Blindbit poll vs Frigate subscription).
+  ChainBackendKind _scanBackend = ChainBackendKind.blindbit;
+
+  ChainBackendKind get scanBackend => _scanBackend;
+
+  void setScanBackend(ChainBackendKind kind) {
+    if (_scanBackend == kind) return;
+    _scanBackend = kind;
+    notifyListeners();
+  }
+
   bool get initiated =>
       _network != null &&
       _foregroundChainPoller != null &&
@@ -37,6 +57,33 @@ class ChainState extends ChangeNotifier {
     _network = network;
     _blindbitUrl = blindbitUrl;
     _foregroundChainPoller = ChainPoller(chainState: this);
+  }
+
+  /// B4.5 (defect C, 2026-11-30 clean-stack run): adopt a tip forwarded from
+  /// the backend's scanner session — the fg-service isolate via
+  /// [SyncService] IPC, or the in-process writer directly. The UI tip must
+  /// track the LIVE chain without an app restart; the periodic blindbit
+  /// poll never regresses below the last forwarded scanner tip (its source
+  /// may lag the scanner — on the rig it sat at the wallet's birthday
+  /// checkpoint for hours while the scanner advanced per block).
+  void applyServiceTip(int height) {
+    if (height <= 0) {
+      Logger().w('service tip rejected: $height is not a block height');
+      return;
+    }
+    final floor = _serviceTipFloor;
+    if (floor != null && height <= floor) {
+      // monotonic: an out-of-order/lower scanner tip never regresses the UI
+      return;
+    }
+    _serviceTipFloor = height;
+    if (!initiated || (_tip != null && height <= _tip!)) {
+      // the poller picks the floor up on its next tick; nothing to notify
+      return;
+    }
+    _tip = height;
+    Logger().i('tip from backend session: $_tip');
+    notifyListeners();
   }
 
   void startChainPoller(bool immediate,
@@ -113,8 +160,10 @@ class ChainState extends ChangeNotifier {
     _foregroundChainPoller?.stop();
     _foregroundChainPoller = null;
     _tip = null;
+    _serviceTipFloor = null;
     _blindbitUrl = null;
     _network = null;
+    _scanBackend = ChainBackendKind.blindbit;
   }
 
   int get tip {
@@ -141,6 +190,13 @@ class ChainState extends ChangeNotifier {
 
     try {
       _tip = await getChainHeight(blindbitUrl: _blindbitUrl!);
+      // B4.5: the poll's source may lag the scanner session (the rig's
+      // blindbit sat at the birthday checkpoint while the frigate scanner
+      // advanced per block) — never regress below the forwarded scanner tip.
+      final floor = _serviceTipFloor;
+      if (floor != null && _tip! < floor) {
+        _tip = floor;
+      }
       Logger().i('updating tip: $_tip');
       notifyListeners();
       return true;
