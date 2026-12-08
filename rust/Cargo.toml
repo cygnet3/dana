@@ -8,7 +8,8 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
-spdk-wallet = { git = "https://github.com/cygnet3/spdk", rev = "58d29d939e9b7d80736efdf2f3a9b7185959d449" }
+spdk-wallet = { git = "https://github.com/Sosthene00/spdk", rev = "942377e35cebed32d5907a4be2bf85681efb7557" }
+frigate-scanner = { package = "frigate", git = "https://github.com/Sosthene00/spdk", rev = "942377e35cebed32d5907a4be2bf85681efb7557" }
 lazy_static = "1.4"
 anyhow = "1.0"
 serde = { version = "1.0.188", features = ["derive"] }
@@ -19,11 +20,15 @@ log = "0.4.20"
 simplelog = { version = "0.12.1", default-features = false, features = [
   "local-offset",
 ] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt", "time"] }
 pushtx = "0.4.0"
 futures = "0.3"
 async-trait = "0.1"
 base64 = "0.22.1"
+
+[dev-dependencies]
+backend-frigate = { git = "https://github.com/Sosthene00/spdk", rev = "942377e35cebed32d5907a4be2bf85681efb7557" }
+tokio = { version = "1", features = ["macros", "io-util", "net", "time"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
