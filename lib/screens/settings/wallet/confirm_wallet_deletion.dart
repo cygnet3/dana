@@ -4,7 +4,9 @@ import 'package:danawallet/screens/onboarding/introduction.dart';
 import 'package:danawallet/states/chain_state.dart';
 import 'package:danawallet/states/contacts_state.dart';
 import 'package:danawallet/states/display_preferences_state.dart';
+import 'package:danawallet/states/frigate_state.dart';
 import 'package:danawallet/states/home_state.dart';
+import 'package:danawallet/services/foreground_sync_service.dart';
 import 'package:danawallet/services/sync_orchestrator.dart';
 import 'package:danawallet/states/wallet_state.dart';
 import 'package:danawallet/widgets/buttons/footer/footer_button.dart';
@@ -33,14 +35,30 @@ class ConfirmWalletDeletionScreen extends StatelessWidget {
     final contacts = Provider.of<ContactsState>(context, listen: false);
     final displayPreferences =
         Provider.of<DisplayPreferencesState>(context, listen: false);
+    final frigateState = Provider.of<FrigateState>(context, listen: false);
 
     await orchestrator.stop();
+    // t_113b55d2: the reset must tear down the frigate subscription stack
+    // unconditionally — the Rust-held subscription survives the DB wipe in
+    // the fg-service isolate, and a subscription still held from the
+    // pre-reset checkpoint gets the new wallet's re-subscribe-from-0
+    // swallowed by the B1.3 warm-wake guard (pre-reset outputs never
+    // replayed). Orchestrator.stop() only covers a tracked running service;
+    // this covers the rest (stale service after an app restart, and the
+    // Rust static itself).
+    await teardownFrigateSyncStack();
     chainState.reset();
     await walletState.reset();
     await SettingsRepository.instance.resetAll();
     contacts.reset();
     homeState.reset();
     displayPreferences.reset();
+    // t_e1a23b52: the B4.1 pending line is the IN-MEMORY
+    // FrigateState.pendingBalanceSat — the registry wipe in
+    // WalletState.reset does not touch it, and no candidate event can ever
+    // fire post-wipe for the OLD tx (the new wallet's keys never match), so
+    // the ghost balance would render until the next app restart.
+    frigateState.reset();
 
     if (context.mounted) {
       Navigator.pushReplacement(context,
