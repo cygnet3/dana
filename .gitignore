@@ -5,11 +5,13 @@
 *.swp
 .DS_Store
 .atom/
+.build/
 .buildlog/
 .history
 .svn/
+.swiftpm/
 migrate_working_dir/
-
+AuthKey_*.p8
 # IntelliJ related
 *.iml
 *.ipr
@@ -51,3 +53,21 @@ app.*.map.json
 rust/target
 
 .fvm/
+
+# Local credentials and Apple signing material
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+*.provisionprofile
+*.certSigningRequest
+
+# Generated Apple build and test artifacts
+*.ipa
+*.dSYM/
+*.dSYM.zip
+*.xcarchive/
+*.xcresult/

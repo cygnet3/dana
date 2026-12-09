@@ -27,6 +27,16 @@ Flutter/flutter_export_environment.sh
 ServiceDefinitions.json
 Runner/GeneratedPluginRegistrant.*
 
+# Keep Fastlane configuration and generated files local.
+fastlane/
+
+# Signing credentials and deployment artifacts.
+*.p8
+*.p12
+build/
+.bundle/
+vendor/bundle/
+
 # Exceptions to above rules.
 !default.mode1v3
 !default.mode2v3
