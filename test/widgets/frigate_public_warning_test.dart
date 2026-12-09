@@ -85,6 +85,6 @@ void main() {
 
     // The real applyBackend aligned the chain poller (10 s timer); stop it
     // so no timer outlives the test.
-    chainState.stopChainPoller();
+    orchestrator.debugStopChainPoller();
   });
 }

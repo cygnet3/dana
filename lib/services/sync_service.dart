@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:danawallet/constants.dart';
 import 'package:danawallet/repositories/settings_repository.dart';
 import 'package:danawallet/services/backend_apply_result.dart';
+import 'package:danawallet/services/chain_poller.dart';
 import 'package:danawallet/services/foreground_sync_service.dart';
 import 'package:danawallet/services/frigate_subscription_controller.dart';
 import 'package:danawallet/services/service_liveness.dart';
@@ -33,6 +34,11 @@ class SyncService {
   bool _foregroundHost = false;
 
   SyncHost? _appHost;
+
+  /// Blindbit tip refresh and scanner wake. Owned here because its lifetime
+  /// follows the host (start, backend swap, stop), not [ChainState] and not
+  /// the Android foreground service.
+  final ChainPoller _chainPoller;
 
   /// Test seam: treat this isolate as Android for the service-lease probe.
   @visibleForTesting
@@ -75,7 +81,8 @@ class SyncService {
   })  : _chainState = chainState,
         _syncProgress = syncProgress,
         _walletState = walletState,
-        _frigateState = frigateState;
+        _frigateState = frigateState,
+        _chainPoller = ChainPoller(chainState: chainState);
 
   Future<bool> startForeground() async {
     if (!_callbacksRegistered) {
@@ -160,7 +167,7 @@ class SyncService {
   Future<BackendApplyResult> applyBackend() async {
     final kind = await SettingsRepository.instance.getChainBackend();
     if (kind != ChainBackendKind.blindbit) {
-      _chainState.stopChainPoller();
+      _stopChainPoller();
     }
     BackendApplyResult result;
     if (_appHost?.isRunning == true) {
@@ -216,16 +223,30 @@ class SyncService {
     final kind = await SettingsRepository.instance.getChainBackend();
     _chainState.setScanBackend(kind);
     if (kind != ChainBackendKind.blindbit) {
-      _chainState.stopChainPoller();
+      _stopChainPoller();
       return;
     }
     if (!_chainState.initiated) return;
-    _chainState.startChainPoller(
-      true,
-      onTipUpdated: _wakeActiveScanner,
-      shouldSkipTick: () => _syncProgress.isSyncing,
-    );
+    _startChainPoller();
   }
+
+  /// First tick runs immediately, matching the old [ChainState] start path:
+  /// the UI tip and the Blindbit scanner wake must not wait out [pollingInterval].
+  void _startChainPoller() {
+    _chainPoller.onTipUpdated = _wakeActiveScanner;
+    _chainPoller.shouldSkipTick = () => _syncProgress.isSyncing;
+    _chainPoller.start();
+    _chainPoller.triggerImmediateUpdate();
+  }
+
+  void _stopChainPoller() {
+    _chainPoller.stop();
+  }
+
+  /// Stops the tip timer without tearing the host down. [SyncOrchestrator]
+  /// forwards this to tests. Production stops go through [stop] and
+  /// [_alignWakePoller].
+  void debugStopChainPoller() => _stopChainPoller();
 
   Future<void> _wakeActiveScanner() async {
     if (_appHost?.isRunning == true) {
@@ -292,7 +313,7 @@ class SyncService {
   }
 
   Future<void> stop() async {
-    _chainState.stopChainPoller();
+    _stopChainPoller();
     if (_appHost != null) {
       await _appHost!.stop();
       _appHost = null;

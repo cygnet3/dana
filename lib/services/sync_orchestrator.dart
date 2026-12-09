@@ -80,6 +80,12 @@ class SyncOrchestrator {
   /// (M-c): not-delivered outcomes name their reason for the caller.
   Future<BackendApplyResult> applyBackend() => _service.applyBackend();
 
+  /// Test seam: stop the Blindbit tip timer without tearing down the host.
+  /// The timer is owned by [SyncService]; tests that only hold this
+  /// orchestrator use this so it does not outlive the test.
+  @visibleForTesting
+  void debugStopChainPoller() => _service.debugStopChainPoller();
+
   Future<void> stop() async {
     if (!_running) return;
     _running = false;
