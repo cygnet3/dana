@@ -5,13 +5,10 @@ import 'package:danawallet/generated/rust/api/chain.dart';
 import 'package:danawallet/generated/rust/api/structs/network.dart';
 import 'package:danawallet/repositories/mempool_api_repository.dart';
 import 'package:danawallet/repositories/settings_repository.dart';
-import 'package:danawallet/services/chain_poller.dart';
 import 'package:flutter/material.dart';
 import 'package:logger/logger.dart';
 
 class ChainState extends ChangeNotifier {
-  ChainPoller? _foregroundChainPoller;
-
   // Indicates whether the chainstate is initialized.
   // Once initialized we can check for the availability.
   // We treat these as two separate states, because we want to allow
@@ -41,10 +38,7 @@ class ChainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get initiated =>
-      _network != null &&
-      _foregroundChainPoller != null &&
-      _blindbitUrl != null;
+  bool get initiated => _network != null && _blindbitUrl != null;
 
   bool get available => initiated && _tip != null;
 
@@ -56,7 +50,6 @@ class ChainState extends ChangeNotifier {
     // network is not yet verified in this state, it gets verified in 'connect'
     _network = network;
     _blindbitUrl = blindbitUrl;
-    _foregroundChainPoller = ChainPoller(chainState: this);
   }
 
   /// B4.5 (defect C, 2026-11-30 clean-stack run): adopt a tip forwarded from
@@ -84,22 +77,6 @@ class ChainState extends ChangeNotifier {
     _tip = height;
     Logger().i('tip from backend session: $_tip');
     notifyListeners();
-  }
-
-  void startChainPoller(bool immediate,
-      {Future<void> Function()? onTipUpdated,
-      bool Function()? shouldSkipTick}) {
-    if (_foregroundChainPoller != null) {
-      _foregroundChainPoller!.onTipUpdated = onTipUpdated;
-      _foregroundChainPoller!.shouldSkipTick = shouldSkipTick;
-      _foregroundChainPoller!.start();
-      if (immediate) {
-        _foregroundChainPoller!.triggerImmediateUpdate();
-      }
-    } else {
-      throw Exception(
-          'Attempted to start chain poller, but chain state is not initialized');
-    }
   }
 
   /// Try connecting to blindbit service
@@ -152,13 +129,7 @@ class ChainState extends ChangeNotifier {
     }
   }
 
-  void stopChainPoller() {
-    _foregroundChainPoller?.stop();
-  }
-
   void reset() {
-    _foregroundChainPoller?.stop();
-    _foregroundChainPoller = null;
     _tip = null;
     _serviceTipFloor = null;
     _blindbitUrl = null;

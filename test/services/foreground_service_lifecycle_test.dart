@@ -159,7 +159,7 @@ void main() {
 
     await orchestrator.start();
     await pumpEventQueue();
-    chainState.stopChainPoller();
+    orchestrator.debugStopChainPoller();
     return orchestrator;
   }
 
@@ -223,7 +223,7 @@ void main() {
       expect(await service.startForeground(), isTrue);
 
       await pumpEventQueue();
-      chainState.stopChainPoller();
+      service.debugStopChainPoller();
 
       expect(adapter.started, 1,
           reason: 'no second startService request on the live service');
