@@ -215,7 +215,7 @@ class ForegroundSyncService {
   static void handleApplyOutcomeData(Object data) {
     if (data is! Map || !data.containsKey(bgKeyApplyBackendResult)) return;
     // dsh m-2: a malformed payload is logged and dropped, never silently
-    // read as a failure (house style: ChainTipWire.tryFromWire).
+    // read as a failure.
     final applied = data[bgKeyApplyBackendResult];
     if (applied is! bool) {
       Logger().w('applyBackend outcome with non-bool payload dropped: $data');
