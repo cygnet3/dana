@@ -1,12 +1,9 @@
-use std::collections::HashMap;
-
 use flutter_rust_bridge::frb;
-use frigate_scanner::FrigateEvent;
 
 use crate::api::structs::outpoint::OutPoint;
 use crate::api::structs::owned_output::OwnedOutput;
 
-/// Mirror of the fixed spdk [`FrigateEvent`] stream, shaped for the FRB
+/// Mirror of the fixed spdk [`frigate_scanner::FrigateEvent`] stream, shaped for the FRB
 /// crossing into Dart (B2.7: no wallet-native types cross the bridge;
 /// everything here is plain data the Dart service can consume).
 ///
@@ -44,57 +41,43 @@ pub enum FrigateEventDto {
     },
 }
 
-/// Map a fixed spdk [`FrigateEvent`] into its FRB mirror.
+/// Convert a fixed spdk [`frigate_scanner::FrigateEvent`] into its FRB mirror.
 ///
 /// Pure mapping only: no DB writes, no checkpoint updates, no dedupe — all of
 /// that lives on the Dart side of the bridge (B2.7).
-pub(crate) fn map_frigate_event(event: FrigateEvent) -> FrigateEventDto {
-    match event {
-        FrigateEvent::Tip { height, hash } => FrigateEventDto::Tip {
-            height: height.to_consensus_u32(),
-            hash: hash.to_string(),
-        },
-        FrigateEvent::Confirmed(result) => FrigateEventDto::Confirmed {
-            blkheight: result.blkheight.to_consensus_u32(),
-            blkhash: result.blkhash.to_string(),
-            found_outputs: map_discovered_outputs(&result.discovered_outputs),
-        },
-        FrigateEvent::Unconfirmed {
-            txid,
-            discovered_outputs,
-        } => FrigateEventDto::Unconfirmed {
-            txid: txid.to_string(),
-            outputs: map_discovered_outputs(&discovered_outputs),
-        },
-        FrigateEvent::CaughtUp => FrigateEventDto::CaughtUp,
-        FrigateEvent::Spent(outpoints) => {
-            let mut mapped: Vec<OutPoint> = outpoints.iter().map(|op| (*op).into()).collect();
-            // deterministic order: HashSet iteration order must not leak into
-            // the event stream (stable wire shape for tests and consumers).
-            mapped.sort_by(|a, b| (&a.txid, a.vout).cmp(&(&b.txid, b.vout)));
-            FrigateEventDto::Spent { outpoints: mapped }
-        }
-        FrigateEvent::Disconnected(reason) => FrigateEventDto::Disconnected { reason },
-    }
-}
+impl From<frigate_scanner::FrigateEvent> for FrigateEventDto {
+    fn from(event: frigate_scanner::FrigateEvent) -> Self {
+        use frigate_scanner::FrigateEvent as ScannerFrigateEvent;
 
-fn map_discovered_outputs(
-    outputs: &HashMap<spdk_wallet::bitcoin::OutPoint, spdk_wallet::scanner::DiscoveredOutput>,
-) -> Vec<OwnedOutput> {
-    let mut mapped: Vec<OwnedOutput> = outputs
-        .iter()
-        .map(|(outpoint, output)| OwnedOutput {
-            outpoint: (*outpoint).into(),
-            tweak: output.tweak.to_be_bytes(),
-            amount: output.txout.value.into(),
-            script: output.txout.script_pubkey.to_bytes(),
-            label: output.label.as_ref().map(|l| l.as_inner().to_be_bytes()),
-        })
-        .collect();
-    mapped.sort_by(|a, b| {
-        (&a.outpoint.txid, a.outpoint.vout).cmp(&(&b.outpoint.txid, b.outpoint.vout))
-    });
-    mapped
+        match event {
+            ScannerFrigateEvent::Tip { height, hash } => FrigateEventDto::Tip {
+                height: height.to_consensus_u32(),
+                hash: hash.to_string(),
+            },
+            ScannerFrigateEvent::Confirmed(result) => FrigateEventDto::Confirmed {
+                blkheight: result.blkheight.to_consensus_u32(),
+                blkhash: result.blkhash.to_string(),
+                found_outputs: OwnedOutput::from_utxo_map(&result.discovered_outputs),
+            },
+            ScannerFrigateEvent::Unconfirmed {
+                txid,
+                discovered_outputs,
+            } => FrigateEventDto::Unconfirmed {
+                txid: txid.to_string(),
+                outputs: OwnedOutput::from_utxo_map(&discovered_outputs),
+            },
+            ScannerFrigateEvent::CaughtUp => FrigateEventDto::CaughtUp,
+            ScannerFrigateEvent::Spent(outpoints) => {
+                let mut mapped: Vec<OutPoint> =
+                    outpoints.iter().map(|op| (*op).into()).collect();
+                // deterministic order: HashSet iteration order must not leak into
+                // the event stream (stable wire shape for tests and consumers).
+                mapped.sort_by(|a, b| (&a.txid, a.vout).cmp(&(&b.txid, b.vout)));
+                FrigateEventDto::Spent { outpoints: mapped }
+            }
+            ScannerFrigateEvent::Disconnected(reason) => FrigateEventDto::Disconnected { reason },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -102,6 +85,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::str::FromStr;
 
+    use frigate_scanner::FrigateEvent;
     use spdk_wallet::bitcoin::absolute::Height;
     use spdk_wallet::bitcoin::secp256k1::{Scalar, SecretKey};
     use spdk_wallet::bitcoin::{BlockHash, OutPoint, ScriptBuf, TxOut, Txid};
@@ -174,10 +158,11 @@ mod tests {
 
     #[test]
     fn maps_tip_event() {
-        let dto = map_frigate_event(FrigateEvent::Tip {
+        let dto: FrigateEventDto = FrigateEvent::Tip {
             height: height(1234),
             hash: block_hash(),
-        });
+        }
+        .into();
         match dto {
             FrigateEventDto::Tip { height, hash } => {
                 assert_eq!(height, 1234);
@@ -203,12 +188,13 @@ mod tests {
         outputs.insert(o1, d1.clone());
         outputs.insert(o2, d2.clone());
 
-        let dto = map_frigate_event(FrigateEvent::Confirmed(ScanResult {
+        let dto: FrigateEventDto = FrigateEvent::Confirmed(ScanResult {
             blkheight: height(900),
             blkhash: block_hash(),
             discovered_inputs: HashSet::new(),
             discovered_outputs: outputs,
-        }));
+        })
+        .into();
 
         match dto {
             FrigateEventDto::Confirmed {
@@ -245,12 +231,13 @@ mod tests {
             700,
             7,
         );
-        let dto = map_frigate_event(FrigateEvent::Confirmed(ScanResult {
+        let dto: FrigateEventDto = FrigateEvent::Confirmed(ScanResult {
             blkheight: height(1),
             blkhash: block_hash(),
             discovered_inputs: HashSet::new(),
             discovered_outputs: HashMap::from([(op, out.clone())]),
-        }));
+        })
+        .into();
         match dto {
             FrigateEventDto::Confirmed { found_outputs, .. } => {
                 assert_eq!(found_outputs.len(), 1);
@@ -267,10 +254,11 @@ mod tests {
     fn maps_unconfirmed_mempool_event() {
         let txid_hex = "f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16";
         let (op, out) = discovered_output(txid_hex, 0, 1_000);
-        let dto = map_frigate_event(FrigateEvent::Unconfirmed {
+        let dto: FrigateEventDto = FrigateEvent::Unconfirmed {
             txid: Txid::from_str(txid_hex).unwrap(),
             discovered_outputs: HashMap::from([(op, out.clone())]),
-        });
+        }
+        .into();
         match dto {
             FrigateEventDto::Unconfirmed { txid, outputs } => {
                 assert_eq!(txid, txid_hex);
@@ -285,10 +273,8 @@ mod tests {
 
     #[test]
     fn maps_caught_up_event() {
-        assert!(matches!(
-            map_frigate_event(FrigateEvent::CaughtUp),
-            FrigateEventDto::CaughtUp
-        ));
+        let dto: FrigateEventDto = FrigateEvent::CaughtUp.into();
+        assert!(matches!(dto, FrigateEventDto::CaughtUp));
     }
 
     #[test]
@@ -300,7 +286,7 @@ mod tests {
             .unwrap(),
             vout: 2,
         };
-        let dto = map_frigate_event(FrigateEvent::Spent(HashSet::from([op])));
+        let dto: FrigateEventDto = FrigateEvent::Spent(HashSet::from([op])).into();
         match dto {
             FrigateEventDto::Spent { outpoints } => {
                 assert_eq!(outpoints.len(), 1);
@@ -316,7 +302,7 @@ mod tests {
 
     #[test]
     fn maps_disconnected_event_with_reason() {
-        let dto = map_frigate_event(FrigateEvent::Disconnected("connection reset".to_owned()));
+        let dto: FrigateEventDto = FrigateEvent::Disconnected("connection reset".to_owned()).into();
         match dto {
             FrigateEventDto::Disconnected { reason } => assert_eq!(reason, "connection reset"),
             other => panic!("expected Disconnected, got {other:?}"),
