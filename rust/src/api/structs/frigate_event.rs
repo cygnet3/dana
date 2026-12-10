@@ -68,8 +68,7 @@ impl From<frigate_scanner::FrigateEvent> for FrigateEventDto {
             },
             ScannerFrigateEvent::CaughtUp => FrigateEventDto::CaughtUp,
             ScannerFrigateEvent::Spent(outpoints) => {
-                let mut mapped: Vec<OutPoint> =
-                    outpoints.iter().map(|op| (*op).into()).collect();
+                let mut mapped: Vec<OutPoint> = outpoints.iter().map(|op| (*op).into()).collect();
                 // deterministic order: HashSet iteration order must not leak into
                 // the event stream (stable wire shape for tests and consumers).
                 mapped.sort_by(|a, b| (&a.txid, a.vout).cmp(&(&b.txid, b.vout)));

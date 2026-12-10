@@ -56,7 +56,8 @@ impl OwnedOutput {
     }
 
     /// Map the wallet's native UTXO map into owned outputs for the wire
-    /// (the inverse direction of [`OwnedOutput::try_into_utxos`]).
+    /// (borrow-side inverse of [`OwnedOutput::try_into_utxos`]: that one
+    /// consumes and can fail, this one borrows and is infallible).
     ///
     /// Deterministic order: HashMap iteration order must not leak into the
     /// event stream (stable wire shape for tests and consumers).
