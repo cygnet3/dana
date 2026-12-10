@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:danawallet/constants.dart';
+import 'package:danawallet/data/enums/sync_enums.dart';
 import 'package:danawallet/repositories/settings_repository.dart';
 import 'package:danawallet/services/backend_apply_result.dart';
 import 'package:danawallet/services/chain_poller.dart';
@@ -301,9 +302,9 @@ class SyncService {
 
     // B4.5 (defect C): the service isolate forwarded the scanner's live
     // chain tip — adopt it so the UI tip tracks the chain without a restart.
-    // Typed payload (ChainTipWire): anything but a positive int is dropped.
+    // Anything but a positive int is dropped.
     if (data.containsKey(bgKeyChainTip)) {
-      final tip = ChainTipWire.tryFromWire(data[bgKeyChainTip]);
+      final tip = _chainTipFrom(data[bgKeyChainTip]);
       if (tip == null) {
         Logger().e('invalid bgKeyChainTip payload: ${data[bgKeyChainTip]}');
       } else {
@@ -328,4 +329,11 @@ class SyncService {
       _foregroundHost = false;
     }
   }
+}
+
+/// Positive block height carried on `bgKeyChainTip`, or null when the
+/// payload is not one.
+int? _chainTipFrom(Object? raw) {
+  if (raw is! int || raw <= 0) return null;
+  return raw;
 }
