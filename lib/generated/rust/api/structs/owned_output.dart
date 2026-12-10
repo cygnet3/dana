@@ -9,7 +9,7 @@ import 'amount.dart';
 import 'outpoint.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `try_into_utxo`, `try_into_utxos`
+// These functions are ignored because they are not marked as `pub`: `from_utxo_map`, `try_into_utxo`, `try_into_utxos`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
 
 class OwnedOutput {
