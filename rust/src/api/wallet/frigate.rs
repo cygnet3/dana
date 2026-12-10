@@ -15,7 +15,7 @@ use spdk_wallet::bitcoin::{OutPoint, ScriptBuf};
 use spdk_wallet::silentpayments::receiving::Receiver;
 
 use super::SpWallet;
-use crate::api::structs::frigate_event::{map_frigate_event, FrigateEventDto};
+use crate::api::structs::frigate_event::FrigateEventDto;
 use crate::api::structs::owned_output::OwnedOutput;
 use crate::stream::send_frigate_event;
 
@@ -36,7 +36,7 @@ pub(crate) enum PumpOutcome {
 /// The pump is the B2.6 guarantee holder: `CaughtUp` is forwarded like any
 /// other event and the loop KEEPS RUNNING afterwards (the mempool leg must
 /// continue); only a `Disconnected` event or the end of the stream ends it.
-/// Every event is mapped through [`map_frigate_event`] and handed to `emit`
+/// Every event is converted with `Into<FrigateEventDto>` and handed to `emit`
 /// (in production, the FRB sink; in tests, a capture buffer).
 pub(crate) async fn forward_events<S, F>(events: &mut S, emit: &mut F) -> PumpOutcome
 where
@@ -60,22 +60,20 @@ where
                         started.elapsed()
                     );
                 }
-                emit(map_frigate_event(event));
+                emit(event.into());
             }
             frigate_scanner::FrigateEvent::CaughtUp => {
                 info!(
                     "frigate history progress: caught up — {confirmed_receipts} confirmed receipt(s) replayed in {:?}",
                     started.elapsed()
                 );
-                emit(map_frigate_event(event));
+                emit(event.into());
             }
-            other => emit(map_frigate_event(other)),
+            other => emit(other.into()),
         }
     }
     let reason = "frigate event stream ended".to_owned();
-    emit(map_frigate_event(
-        frigate_scanner::FrigateEvent::Disconnected(reason.clone()),
-    ));
+    emit(frigate_scanner::FrigateEvent::Disconnected(reason.clone()).into());
     PumpOutcome::Disconnected(reason)
 }
 
