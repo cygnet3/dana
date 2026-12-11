@@ -85,6 +85,21 @@ abstract class SpWallet implements RustOpaqueInterface {
   String signTransaction(
       {required SilentPaymentUnsignedTransaction unsignedTransaction});
 
+  /// Start the held frigate subscription from the wallet's committed
+  /// checkpoint (B1.2). A wake on a wallet whose subscription is alive is
+  /// only a no-op when the wallet target is unchanged (B1.3 warm wake);
+  /// a wake with a CHANGED target — a wallet reset re-subscribing from
+  /// checkpoint 0 while the old subscription is still held (t_113b55d2),
+  /// a seed restore, a backend URL change — tears the held subscription
+  /// down and re-subscribes from the requested checkpoint. The supervisor
+  /// holds the subscription across `CaughtUp` (B2.6) and re-subscribes
+  /// with the same checkpoint on any disconnect (B2.4).
+  Future<void> startFrigateSubscription(
+      {required String hostUrl,
+      required int startHeight,
+      required List<OwnedOutput> ownedOutputs,
+      Uint32List? labels});
+
   Future<void> syncToHeight(
       {required int fromHeight,
       required int toHeight,

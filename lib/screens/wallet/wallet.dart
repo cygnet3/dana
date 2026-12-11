@@ -11,6 +11,7 @@ import 'package:danawallet/data/models/recorded_transaction.dart';
 import 'package:danawallet/global_functions.dart';
 import 'package:danawallet/screens/home/user_overview.dart';
 import 'package:danawallet/widgets/sheets/app_bottom_sheet_shell.dart';
+import 'package:danawallet/widgets/wallet/unconfirmed_balance_line.dart';
 import 'package:danawallet/widgets/sheets/sheet_handle_bar.dart';
 import 'package:danawallet/widgets/sheets/show_app_bottom_sheet.dart';
 import 'package:danawallet/screens/spend/choose_recipient.dart';
@@ -19,6 +20,7 @@ import 'package:danawallet/states/chain_state.dart';
 import 'package:danawallet/states/contacts_state.dart';
 import 'package:danawallet/states/display_preferences_state.dart';
 import 'package:danawallet/states/fiat_exchange_rate_state.dart';
+import 'package:danawallet/states/frigate_state.dart';
 import 'package:danawallet/states/sync_progress_state.dart';
 import 'package:danawallet/states/wallet_state.dart';
 import 'package:danawallet/widgets/alerts/inline_warning_banner.dart';
@@ -79,6 +81,16 @@ class WalletScreenState extends State<WalletScreen> {
       message: 'Sync offline - balance may be outdated',
       actionLabel: 'Retry',
       onActionPressed: () => _retryChainConnection(chainState),
+    );
+  }
+
+  /// B4.4: explicit banner while the frigate backend is unreachable — no
+  /// crash, no data loss, no silent fallback; clears on the next successful
+  /// interaction (the subscription's first live event after recovery).
+  Widget buildFrigateUnreachableBanner() {
+    return const InlineWarningBanner(
+      icon: Icons.cloud_off,
+      message: 'Frigate unreachable — will retry',
     );
   }
 
@@ -468,6 +480,7 @@ class WalletScreenState extends State<WalletScreen> {
 
   Widget buildFundingScreen(String silentPaymentAddress, String? danaAddress,
       SyncProgressState syncProgress, ChainState chainState) {
+    final frigateState = Provider.of<FrigateState>(context);
     return Column(
       children: [
         // Show sync progress when actively scanning
@@ -477,6 +490,14 @@ class WalletScreenState extends State<WalletScreen> {
             maintainSize: true,
             maintainState: true,
             child: buildSyncProgress(syncProgress.progress)),
+        // frigate catch-up progress (B4.3): indeterminate until the scanner
+        // reports progress, hidden at CaughtUp, never interpolated
+        Visibility(
+            visible: frigateState.catchUpBarVisible,
+            maintainAnimation: true,
+            maintainSize: true,
+            maintainState: true,
+            child: buildSyncProgress(frigateState.catchUpProgress)),
         // Show offline status when chain sync has connection issues
         Visibility(
             visible: !chainState.available,
@@ -484,6 +505,13 @@ class WalletScreenState extends State<WalletScreen> {
             maintainSize: true,
             maintainState: true,
             child: buildOfflineStatus(chainState)),
+        // frigate backend unreachable (B4.4)
+        Visibility(
+            visible: frigateState.backendUnreachable,
+            maintainAnimation: true,
+            maintainSize: true,
+            maintainState: true,
+            child: buildFrigateUnreachableBanner()),
         const SizedBox(height: 20.0),
         Expanded(
           child: Center(
@@ -587,19 +615,27 @@ class WalletScreenState extends State<WalletScreen> {
     final syncProgress = Provider.of<SyncProgressState>(context);
     final chainState = Provider.of<ChainState>(context);
     final displayPreference = Provider.of<DisplayPreferencesState>(context);
+    final frigateState = Provider.of<FrigateState>(context);
     final danaAddress = walletState.danaAddress;
 
     final youContact = contacts.getYouContact();
 
     Amount amount = walletState.amount + walletState.unconfirmedChange;
 
-    // Check if balance is zero
     bool isBalanceZero = amount.field0 == BigInt.zero;
+
     // Check if there's transaction history
     bool hasTransactionHistory = walletState.transactions.isNotEmpty;
 
-    // Show funding screen only if balance is zero AND there's no transaction history
-    bool showFundingScreen = isBalanceZero && !hasTransactionHistory;
+    bool hasPendingTransactions = (frigateState.pendingBalanceSat != null &&
+        frigateState.pendingBalanceSat! > 0);
+
+    // Show funding screen only while the wallet is empty: zero balance, no
+    // transaction history and no pending frigate candidates (F-fundscreen:
+    // an unconfirmed push is wallet activity — the main screen renders it
+    // through the B4.1 unconfirmed balance line).
+    bool showFundingScreen =
+        isBalanceZero && !hasTransactionHistory && !hasPendingTransactions;
 
     return MainScreenSkeleton(
       appBar: buildAppBar(youContact, walletState.network.toColor),
@@ -627,9 +663,32 @@ class WalletScreenState extends State<WalletScreen> {
                     maintainSize: true,
                     maintainState: true,
                     child: buildOfflineStatus(chainState)),
+                // frigate catch-up progress (B4.3): indeterminate until the
+                // scanner reports progress, hidden at CaughtUp, never
+                // interpolated
+                Visibility(
+                    visible: frigateState.catchUpBarVisible,
+                    maintainAnimation: true,
+                    maintainSize: true,
+                    maintainState: true,
+                    child: buildSyncProgress(frigateState.catchUpProgress)),
+                // frigate backend unreachable (B4.4)
+                Visibility(
+                    visible: frigateState.backendUnreachable,
+                    maintainAnimation: true,
+                    maintainSize: true,
+                    maintainState: true,
+                    child: buildFrigateUnreachableBanner()),
                 const SizedBox(height: 20.0),
                 buildAmountDisplay(amount, exchangeRate,
                     displayPreference.amountDisplayUnit, displayPreference),
+                // frigate unconfirmed balance (B4.1): absent when there are
+                // no pending candidates; informational only (B4.2/B6.1).
+                UnconfirmedBalanceLine(
+                  pendingBalanceSat: frigateState.pendingBalanceSat,
+                  unit: displayPreference.amountDisplayUnit,
+                  hideAmount: hideAmount,
+                ),
                 const SizedBox(height: 20.0),
                 const Spacer(),
                 buildTransactionHistory(walletState.transactions, exchangeRate,

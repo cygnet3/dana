@@ -1,0 +1,19 @@
+{
+  "pins": [
+    {
+      "block_sha256": "bcc14bdf8c485cc2365ab90dd7a9aa92e86cf8332e8142363ccdffa5e6a9b96b",
+      "file": "rust/tests/rig_b81_device_ui.py",
+      "pinned_at_commit": "d2f4e47c7a2cdb70804aa2a5d7ff5e03f7c74d84",
+      "pinned_at_utc": "2026-12-06T11:33:37Z",
+      "stage": "forcestop"
+    },
+    {
+      "block_sha256": "4bb34ffda773ef76e2fdd9ab6410f2c45e6617758fd3c34ef8ce84509b71cbc2",
+      "file": "rust/tests/rig_b81_device_ui.py",
+      "pinned_at_commit": "d2f4e47c7a2cdb70804aa2a5d7ff5e03f7c74d84",
+      "pinned_at_utc": "2026-12-06T11:33:37Z",
+      "stage": "forcestop-control"
+    }
+  ],
+  "schema": 1
+}

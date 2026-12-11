@@ -10,8 +10,8 @@ const Duration pollingInterval = Duration(seconds: 10);
 class ChainPoller {
   final ChainState chainState;
 
-  /// Called after a successful chain-tip update. Set via [startChainPoller]
-  /// to decouple platform knowledge from this class.
+  /// Called after a successful chain-tip update. SyncService sets this
+  /// when it starts the poller, so this class stays free of platform knowledge.
   Future<void> Function()? onTipUpdated;
   bool Function()? shouldSkipTick;
 
