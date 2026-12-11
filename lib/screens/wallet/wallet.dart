@@ -622,13 +622,20 @@ class WalletScreenState extends State<WalletScreen> {
 
     Amount amount = walletState.amount + walletState.unconfirmedChange;
 
-    // Check if balance is zero
     bool isBalanceZero = amount.field0 == BigInt.zero;
+
     // Check if there's transaction history
     bool hasTransactionHistory = walletState.transactions.isNotEmpty;
 
-    // Show funding screen only if balance is zero AND there's no transaction history
-    bool showFundingScreen = isBalanceZero && !hasTransactionHistory;
+    bool hasPendingTransactions = (frigateState.pendingBalanceSat != null &&
+        frigateState.pendingBalanceSat! > 0);
+
+    // Show funding screen only while the wallet is empty: zero balance, no
+    // transaction history and no pending frigate candidates (F-fundscreen:
+    // an unconfirmed push is wallet activity — the main screen renders it
+    // through the B4.1 unconfirmed balance line).
+    bool showFundingScreen =
+        isBalanceZero && !hasTransactionHistory && !hasPendingTransactions;
 
     return MainScreenSkeleton(
       appBar: buildAppBar(youContact, walletState.network.toColor),
