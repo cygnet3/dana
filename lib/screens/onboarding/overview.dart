@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:bitcoin_ui/bitcoin_ui.dart';
 import 'package:danawallet/extensions/network.dart';
+import 'package:danawallet/generated/rust/api/bip39.dart';
 import 'package:danawallet/generated/rust/api/structs/network.dart';
 import 'package:danawallet/global_functions.dart';
 import 'package:danawallet/screens/home/home.dart';
 import 'package:danawallet/screens/onboarding/choose_network.dart';
 import 'package:danawallet/screens/onboarding/notification_permission_screen.dart';
+import 'package:danawallet/screens/onboarding/recovery/seed_phrase.dart';
 import 'package:danawallet/screens/onboarding/register_dana_address.dart';
 import 'package:danawallet/screens/onboarding/onboarding_skeleton.dart';
 import 'package:danawallet/screens/onboarding/recovery/restore_method_screen.dart';
@@ -109,10 +111,16 @@ class _OverviewScreenState extends State<OverviewScreen> {
       return;
     }
 
+    final nextScreen = isDevEnv
+        ? RestoreMethodScreen(network: network)
+        : SeedPhraseScreen(
+            bip39Words: getEnglishWordlist(),
+            network: network,
+          );
+
     Navigator.push(
       context,
-      MaterialPageRoute(
-          builder: (context) => RestoreMethodScreen(network: network)),
+      MaterialPageRoute(builder: (context) => nextScreen),
     );
   }
 

@@ -23,12 +23,13 @@ class WalletSettingsScreen extends StatelessWidget {
           subtitle: 'View your recovery phrase',
           onTap: () => _onShowMnemonic(context),
         ),
-      _WalletSettingsItem(
-        icon: Icons.description_outlined,
-        title: 'Show descriptors',
-        subtitle: 'View wallet descriptors',
-        onTap: () => _onShowDescriptors(context),
-      ),
+      if (isDevEnv)
+        _WalletSettingsItem(
+          icon: Icons.description_outlined,
+          title: 'Show descriptors',
+          subtitle: 'View wallet descriptors',
+          onTap: () => _onShowDescriptors(context),
+        ),
       _WalletSettingsItem(
         icon: Icons.restore,
         title: 'Reset wallet data',
