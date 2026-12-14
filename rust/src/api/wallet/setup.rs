@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use bip392::Sp;
+use spdk_wallet::bip392::Sp;
 use spdk_wallet::bitcoin::secp256k1::{PublicKey, SecretKey};
 use spdk_wallet::client::SpendKey;
 
@@ -138,7 +138,7 @@ impl SpWallet {
 
 #[cfg(test)]
 mod tests {
-    use bip392::{
+    use spdk_wallet::bip392::{
         DescriptorPublicKey, DescriptorSecretKey, DescriptorSpendKey, Sp, SpKey, SpScanKey,
         SpSpendKey,
     };

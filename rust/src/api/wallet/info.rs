@@ -9,7 +9,7 @@ use crate::api::structs::network::Network;
 use crate::api::structs::silent_payment_code::SilentPaymentCode;
 
 use super::SpWallet;
-use bip392::{
+use spdk_wallet::bip392::{
     DescriptorPublicKey, DescriptorSecretKey, DescriptorSpendKey, Sp, SpKey, SpScanKey, SpSpendKey,
 };
 
