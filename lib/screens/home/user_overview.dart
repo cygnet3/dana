@@ -25,7 +25,7 @@ class UserOverviewScreen extends StatefulWidget {
 }
 
 class _UserOverviewScreenState extends State<UserOverviewScreen> {
-  bool extended = false;
+  bool displayStaticCode = false;
 
   @override
   Widget build(BuildContext context) {
@@ -47,24 +47,26 @@ class _UserOverviewScreenState extends State<UserOverviewScreen> {
           child: danaAddress.asRichText(18.0),
         ),
         const SizedBox(height: 8),
-        const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12),
-            child: Text(danaAddressExplanationText)),
-        const SizedBox(height: 24),
-        FooterButton(
-            title: copyAddressText,
-            onPressed: () => _copyToClipboard(
-                context, danaAddress.toString(), copiedDanaToClipboard)),
-        const SizedBox(height: 16),
-        if (!extended)
-          FooterButtonOutlined(
-              title: showStaticAddressText,
-              onPressed: () => setState(() {
-                    extended = true;
-                  })),
+        if (!displayStaticCode) ...[
+          const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text(danaAddressExplanationText)),
+          const SizedBox(height: 24),
+          FooterButton(
+              title: copyAddressText,
+              onPressed: () => _copyToClipboard(
+                  context, danaAddress.toString(), copiedDanaToClipboard)),
+          const SizedBox(height: 16),
+          if (!displayStaticCode)
+            FooterButtonOutlined(
+                title: showStaticAddressText,
+                onPressed: () => setState(() {
+                      displayStaticCode = true;
+                    })),
+        ]
       ],
       const SizedBox(height: 20),
-      if (danaAddress == null || extended)
+      if (danaAddress == null || displayStaticCode)
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
