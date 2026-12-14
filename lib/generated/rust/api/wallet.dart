@@ -60,6 +60,10 @@ abstract class SpWallet implements RustOpaqueInterface {
 
   SilentPaymentCode getChangeAddress();
 
+  String? getEncodedDescriptor();
+
+  String getEncodedDescriptorWatchOnly();
+
   Network getNetwork();
 
   SilentPaymentCode getReceivingAddress();
@@ -67,6 +71,10 @@ abstract class SpWallet implements RustOpaqueInterface {
   ApiScanKey getScanKey();
 
   ApiSpendKey getSpendKey();
+
+  String? getTwoKeyDescriptor();
+
+  String getTwoKeyDescriptorWatchOnly();
 
   static void interruptSync() =>
       RustLib.instance.api.crateApiWalletSpWalletInterruptSync();
