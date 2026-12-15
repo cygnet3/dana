@@ -1,11 +1,10 @@
-import 'dart:typed_data';
-
 import 'package:danawallet/extensions/api_amount.dart';
 import 'package:danawallet/generated/rust/api/structs/amount.dart';
 import 'package:danawallet/generated/rust/api/structs/outpoint.dart';
 import 'package:danawallet/generated/rust/api/structs/owned_output.dart';
 import 'package:danawallet/generated/rust/lib.dart';
 import 'package:danawallet/repositories/database_helper.dart';
+import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -16,7 +15,18 @@ class OwnedOutputsRepository {
   // singleton
   static final instance = OwnedOutputsRepository._();
 
-  Future<Database> get _db async => await DatabaseHelper.instance.database;
+  /// test seam: when set, unit tests source the database from here instead of
+  /// the DatabaseHelper singleton (which needs the asset bundle).
+  @visibleForTesting
+  static Future<Database> Function()? testDatabaseOverride;
+
+  Future<Database> get _db async {
+    final override = testDatabaseOverride;
+    if (override != null) {
+      return override();
+    }
+    return DatabaseHelper.instance.database;
+  }
 
   /// reset all owned outputs
   /// note: this function is redundant in most cases, since resetting the transactions with cascade delete the owned outputs
@@ -96,9 +106,18 @@ class OwnedOutputsRepository {
   }
 
   /// Insert a new output (during scanning).
-  Future<void> insertOutput({
+  /// Inserts an owned output (INSERT OR FAIL on the outpoint — the B3.4
+  /// dedupe: a re-delivered output inserts nothing a second time). Returns
+  /// true when the row was inserted; false on ANY failure — a duplicate
+  /// outpoint (dedupe, harmless) or a real state-write failure. Callers
+  /// that must not confirm derived state on a failed write check the
+  /// result (the graduation path); a swallowed failure used to confirm the
+  /// candidate anyway and the sats stayed invisible (FK 787 regression).
+  Future<bool> insertOutput({
     required OwnedOutput output,
+    Logger? logger,
   }) async {
+    final log = logger ?? Logger();
     final db = await _db;
     try {
       Uint8List? label;
@@ -106,7 +125,7 @@ class OwnedOutputsRepository {
         label = Uint8List.fromList(output.label!);
       }
 
-      await db.rawInsert('''
+      final rowid = await db.rawInsert('''
         INSERT OR FAIL INTO owned_outputs (
           txid, vout, tweak, amount_sat, script, label
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -118,9 +137,22 @@ class OwnedOutputsRepository {
         output.script,
         label,
       ]);
+      return rowid > 0;
     } catch (e) {
-      Logger().e("Failed to insert output: $e");
-      Logger().e("Output: ${output.toString()}");
+      if (e.toString().contains('UNIQUE constraint failed')) {
+        // F-coldstart secondary (t_71c0301f): a replayed graduation
+        // re-delivers an outpoint already owned — INSERT OR FAIL threw
+        // UNIQUE constraint failed, which is the B3.4 dedupe doing its
+        // job (exactly-once held), not a write failure. Frozen-mempool
+        // payments replay on every re-subscribe, so this was E-level
+        // noise on every replay. INFO, with the reason.
+        log.i('insertOutput: outpoint ${output.outpoint} already owned '
+            '— B3.4 dedupe (exactly-once held), not an error');
+      } else {
+        log.e("Failed to insert output: $e");
+        log.e("Output: ${output.toString()}");
+      }
+      return false;
     }
   }
 
