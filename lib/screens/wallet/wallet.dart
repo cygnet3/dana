@@ -184,14 +184,14 @@ class WalletScreenState extends State<WalletScreen> {
     String amountprefix;
     String amountFiat;
     Widget? leadingWidget;
-    String? title;
+    String? title = tx.note?.trimLeft();
     String date;
 
     final contactsState = Provider.of<ContactsState>(context);
 
     switch (tx) {
       case RecordedTransactionIncoming incoming:
-        title = 'Incoming';
+        title ??= 'Incoming';
         date = incoming.confirmationHeight?.toString() ?? 'Unconfirmed';
         color = Bitcoin.green;
         amount = hideAmount
@@ -224,7 +224,7 @@ class WalletScreenState extends State<WalletScreen> {
               context, BitcoinTextStyle.body4(Bitcoin.black), 0.53);
         } else {
           // outgoing transactions with no recipients are send-to-self transactions
-          title = "Send-to-Self";
+          title ??= "Send-to-Self";
         }
         leadingWidget ??= Image(
             image: const AssetImage("icons/send.png", package: "bitcoin_ui"),
@@ -244,7 +244,7 @@ class WalletScreenState extends State<WalletScreen> {
             : exchangeRate.displayFiat(
                 outgoing.totalOutgoing(), displayPreference.fiatCurrency);
       case RecordedTransactionUnknownOutgoing unknown:
-        title = "Unknown";
+        title ??= "Unknown";
         date = unknown.confirmationHeight.toString();
         color = Bitcoin.red;
         amount =
@@ -263,9 +263,16 @@ class WalletScreenState extends State<WalletScreen> {
       leading: leadingWidget,
       title: Row(
         children: [
+          if (tx.note != null)
+            Padding(
+                padding: const EdgeInsetsGeometry.only(right: 2),
+                child: Icon(Icons.sticky_note_2_outlined,
+                    color: Colors.grey[600])),
           Expanded(
               child: Text(
             title,
+            overflow: TextOverflow.fade,
+            maxLines: 1,
             style: BitcoinTextStyle.body4(Bitcoin.black),
           )),
           Text('$amountprefix $amount', style: BitcoinTextStyle.body4(color)),
