@@ -76,6 +76,8 @@ abstract class SpWallet implements RustOpaqueInterface {
 
   String getTwoKeyDescriptorWatchOnly();
 
+  /// Stops the running sync, and cancels any sync that was prepared with
+  /// an epoch from [`SpWallet::sync_epoch`] but has not started yet.
   static void interruptSync() =>
       RustLib.instance.api.crateApiWalletSpWalletInterruptSync();
 
@@ -93,10 +95,22 @@ abstract class SpWallet implements RustOpaqueInterface {
   String signTransaction(
       {required SilentPaymentUnsignedTransaction unsignedTransaction});
 
+  /// Returns the current sync epoch. Read it before deciding to sync and
+  /// pass it to [`SpWallet::sync_to_height`]: if [`SpWallet::interrupt_sync`]
+  /// is called in between, the sync will not start.
+  static BigInt syncEpoch() =>
+      RustLib.instance.api.crateApiWalletSpWalletSyncEpoch();
+
+  /// Scans `from_height..=to_height`, streaming results as state updates.
+  ///
+  /// `epoch` must come from [`SpWallet::sync_epoch`]. If an interrupt
+  /// happened since then, this returns without scanning. Once an interrupt
+  /// happens during the scan, no further state update is sent.
   Future<void> syncToHeight(
       {required int fromHeight,
       required int toHeight,
       required String blindbitUrl,
       required BigInt dustLimit,
-      required List<OutPoint> ownedOutpoints});
+      required List<OutPoint> ownedOutpoints,
+      required BigInt epoch});
 }
