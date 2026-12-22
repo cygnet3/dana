@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:danawallet/constants.dart';
 import 'package:danawallet/generated/rust/frb_generated.dart';
-import 'package:danawallet/generated/rust/api/wallet.dart';
 import 'package:danawallet/services/sync_engine.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:logger/logger.dart';
@@ -24,6 +23,8 @@ void startCallback() {
 class SynchronizationTaskHandler extends TaskHandler {
   Future<void>? _initFuture;
   SyncEngine? _engine;
+  // set once the main isolate asked us to stop, or the service is destroyed
+  bool _stopRequested = false;
   int? _startHeight;
   int? _endHeight;
 
@@ -43,6 +44,11 @@ class SynchronizationTaskHandler extends TaskHandler {
           .e('[BG] Rust library failed to initialize — stopping service: $e');
       FlutterForegroundTask.sendDataToMain({bgKeyFatalError: true});
       await FlutterForegroundTask.stopService();
+      return;
+    }
+    if (_stopRequested) {
+      // a stop request arrived while the Rust library was initializing
+      Logger().i('[BG] stop requested during startup, not starting sync');
       return;
     }
     _engine = SyncEngine(
@@ -80,18 +86,15 @@ class SynchronizationTaskHandler extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     Logger().i('[BG] service destroyed (isTimeout: $isTimeout)');
-    if (_engine?.isSyncing == true) {
-      SpWallet.interruptSync();
-      if (!isTimeout) {
-        // Wait for trySync to drain so its onSyncComplete callback sends
-        // bgKeyComplete to the main isolate before we cancel the subscription
-        // in dispose(). This also prevents a double bgKeyComplete send.
-        // Skipped on timeout: the OS is reclaiming the service immediately and
-        // IPC delivery is not guaranteed; the main isolate's waitForCompletion
-        // timeout will deactivate the progress bar on its own.
-        await _engine!.waitForIdle();
-      }
-    }
+    _stopRequested = true;
+    // Usually the engine was already stopped through bgKeyStop, and this only
+    // waits. Otherwise, wait for trySync to drain so its onSyncComplete
+    // callback sends bgKeyComplete to the main isolate before we cancel the
+    // subscription in dispose(). This also prevents a double bgKeyComplete.
+    // Not waiting on timeout: the OS is reclaiming the service immediately
+    // and IPC delivery is not guaranteed; the main isolate's
+    // waitForCompletion timeout will deactivate the progress bar on its own.
+    await _engine?.stop(wait: !isTimeout);
     _engine?.dispose();
     _engine = null;
     _startHeight = null;
@@ -103,17 +106,23 @@ class SynchronizationTaskHandler extends TaskHandler {
     if (data is Map) {
       if (data[bgKeySync] == true) {
         unawaited(_onReceiveSyncRequest());
-      } else if (data[bgKeyInterrupt] == true) {
-        Logger().i('[BG] interrupt requested');
-        SpWallet.interruptSync();
-        // onSyncComplete fires naturally once interruptSync() takes effect,
-        // which sends bgKeyComplete to the main isolate and resolves its completer.
+      } else if (data[bgKeyStop] == true) {
+        unawaited(_onStopRequest());
       } else {
         Logger().e('[BG] invalid data received: $data');
       }
     } else {
       Logger().e('[BG] invalid data received: $data');
     }
+  }
+
+  Future<void> _onStopRequest() async {
+    Logger().i('[BG] stop requested');
+    _stopRequested = true;
+    // Stopping makes trySync unwind and fire onSyncComplete, which sends
+    // bgKeyComplete to the main isolate before the bgKeyStopped below.
+    await _engine?.stop();
+    FlutterForegroundTask.sendDataToMain({bgKeyStopped: true});
   }
 
   Future<void> _ensureInit() {

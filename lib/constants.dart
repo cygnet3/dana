@@ -56,11 +56,15 @@ const String bgKeyStartHeight = 'startHeight';
 const String bgKeyEndHeight = 'endHeight';
 const String bgKeyComplete = 'complete';
 const String bgKeyRefresh = 'refresh';
-const String bgKeyInterrupt = 'interrupt';
 const String bgKeyFatalError = 'fatalError';
+// Answer to [bgKeyStop]: the service's sync engine has stopped and will not
+// write to storage again.
+const String bgKeyStopped = 'stopped';
 
 // Message keys sent to the background sync service from the main isolate.
 const String bgKeySync = 'sync';
+// Stop the service's sync engine for good. Answered with [bgKeyStopped].
+const String bgKeyStop = 'stop';
 
 // Enforce english convention for amounts inputs
 const String decimalSeparator = '.';

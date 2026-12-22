@@ -12,7 +12,7 @@ use crate::api::structs::outpoint::OutPoint;
 use crate::api::structs::owned_output::OwnedOutput;
 use crate::api::structs::state_update::StateUpdate;
 use crate::stream::{send_sync_progress, send_sync_update};
-use crate::wallet::KEEP_SYNCING;
+use crate::sync_gate::SYNC_GATE;
 
 use super::SpWallet;
 
@@ -22,11 +22,26 @@ const ENABLE_CUTTHROUGH: bool = true;
 const MAX_TIME_BETWEEN_UPDATES: Duration = Duration::from_secs(30);
 
 impl SpWallet {
+    /// Stops the running sync, and cancels any sync that was prepared with
+    /// an epoch from [`SpWallet::sync_epoch`] but has not started yet.
     #[flutter_rust_bridge::frb(sync)]
     pub fn interrupt_sync() {
-        KEEP_SYNCING.store(false, std::sync::atomic::Ordering::Relaxed);
+        SYNC_GATE.interrupt();
     }
 
+    /// Returns the current sync epoch. Read it before deciding to sync and
+    /// pass it to [`SpWallet::sync_to_height`]: if [`SpWallet::interrupt_sync`]
+    /// is called in between, the sync will not start.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn sync_epoch() -> u64 {
+        SYNC_GATE.epoch()
+    }
+
+    /// Scans `from_height..=to_height`, streaming results as state updates.
+    ///
+    /// `epoch` must come from [`SpWallet::sync_epoch`]. If an interrupt
+    /// happened since then, this returns without scanning. Once an interrupt
+    /// happens during the scan, no further state update is sent.
     pub async fn sync_to_height(
         &self,
         from_height: u32,
@@ -34,6 +49,7 @@ impl SpWallet {
         blindbit_url: String,
         dust_limit: u64,
         owned_outpoints: Vec<OutPoint>,
+        epoch: u64,
     ) -> Result<()> {
         let backend = BlindbitBackend::new(&blindbit_url)?;
 
@@ -48,7 +64,10 @@ impl SpWallet {
         let b_scan = self.get_scan_key().into();
         let sp_receiver = self.client.receiver();
 
-        KEEP_SYNCING.store(true, std::sync::atomic::Ordering::Relaxed);
+        if !SYNC_GATE.begin(epoch) {
+            log::info!("sync interrupted before it started, not scanning");
+            return Ok(());
+        }
 
         let scanner = SpScanner::new(
             Box::new(backend),
@@ -57,14 +76,25 @@ impl SpWallet {
             owned_outpoints,
             dust_limit,
             ENABLE_CUTTHROUGH,
-            &KEEP_SYNCING,
+            SYNC_GATE.keep_syncing(),
         );
 
         let mut rx = scanner.scan_blocks(start..=end);
 
         let mut last_update = Instant::now();
         while let Some(update) = rx.next().await {
-            record_block_scan_result(update, &mut last_update, end)?;
+            // Emit under the gate, so an interrupt either happens before this
+            // update (which is then dropped) or waits until it has been sent.
+            let recorded = SYNC_GATE.run_if_current(epoch, || {
+                record_block_scan_result(update, &mut last_update, end)
+            });
+            match recorded {
+                Some(result) => result?,
+                None => {
+                    log::info!("sync interrupted, dropping remaining scan results");
+                    break;
+                }
+            }
         }
 
         Ok(())

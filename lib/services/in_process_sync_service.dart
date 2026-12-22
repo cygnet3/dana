@@ -25,5 +25,8 @@ class InProcessSyncService {
 
   Future<void> trySync() => _engine.trySync();
 
+  /// See [SyncEngine.stop].
+  Future<void> stop() => _engine.stop();
+
   void dispose() => _engine.dispose();
 }

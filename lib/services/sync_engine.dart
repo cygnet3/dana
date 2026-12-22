@@ -6,14 +6,20 @@ import 'package:danawallet/extensions/network.dart';
 import 'package:danawallet/extensions/outpoint.dart';
 import 'package:danawallet/generated/rust/api/chain.dart';
 import 'package:danawallet/generated/rust/api/stream.dart';
+import 'package:danawallet/generated/rust/api/structs/network.dart';
 import 'package:danawallet/generated/rust/api/structs/outpoint.dart';
 import 'package:danawallet/generated/rust/api/structs/state_update.dart';
+import 'package:danawallet/generated/rust/api/wallet.dart';
 import 'package:danawallet/repositories/mempool_api_repository.dart';
 import 'package:danawallet/repositories/owned_outputs_repository.dart';
 import 'package:danawallet/repositories/settings_repository.dart';
 import 'package:danawallet/repositories/transactions_repository.dart';
 import 'package:danawallet/repositories/wallet_repository.dart';
 import 'package:logger/logger.dart';
+
+/// Thrown inside [SyncEngine.trySync] to unwind once [SyncEngine.stop] has
+/// been called.
+class _SyncStopped implements Exception {}
 
 /// Platform-agnostic sync core.
 ///
@@ -22,6 +28,9 @@ import 'package:logger/logger.dart';
 /// UI state refreshes) are injected as callbacks so this class stays free of
 /// Flutter and android-plugin dependencies and can run safely in both the
 /// main isolate and a background isolate.
+///
+/// Call [stop] before wiping or resetting wallet data. Once it completes, the
+/// engine will not write to storage again.
 class SyncEngine {
   /// Called just before [wallet.syncToHeight] begins.
   final void Function(int startHeight, int endHeight) onSyncStarted;
@@ -39,22 +48,66 @@ class SyncEngine {
   bool get isSyncing => _isSyncing;
   Completer<void>? _idleCompleter;
 
-  late final StreamSubscription _syncResultSubscription;
+  bool _stopped = false;
 
-  final _ownedOutputsRepository = OwnedOutputsRepository.instance;
-  final _transactionsRepository = TransactionsRepository.instance;
-  final _walletRepository = WalletRepository.instance;
+  /// Whether [stop] or [dispose] has been called. A stopped engine never
+  /// syncs or writes to storage again.
+  bool get isStopped => _stopped;
 
+  /// Tail of the queue of [StateUpdate]s being written to storage.
+  Future<void> _pendingResults = Future.value();
+
+  late final StreamSubscription<StateUpdate> _syncResultSubscription;
+
+  final OwnedOutputsRepository _ownedOutputsRepository;
+  final TransactionsRepository _transactionsRepository;
+  final WalletRepository _walletRepository;
+  final SettingsRepository _settingsRepository;
+  final Future<int> Function(Network network)? _resolveBirthdayHeight;
+
+  /// The repositories and [resolveBirthdayHeight] default to the app's real
+  /// implementations. They can be replaced in tests.
   SyncEngine({
     required this.onSyncStarted,
     required this.onSyncComplete,
     required this.onStateUpdated,
     String logTag = 'sync',
-  }) : _logTag = logTag {
-    _syncResultSubscription = createSyncResultStream().listen(_onSyncResult);
+    OwnedOutputsRepository? ownedOutputsRepository,
+    TransactionsRepository? transactionsRepository,
+    WalletRepository? walletRepository,
+    SettingsRepository? settingsRepository,
+    Future<int> Function(Network network)? resolveBirthdayHeight,
+  })  : _logTag = logTag,
+        _ownedOutputsRepository =
+            ownedOutputsRepository ?? OwnedOutputsRepository.instance,
+        _transactionsRepository =
+            transactionsRepository ?? TransactionsRepository.instance,
+        _walletRepository = walletRepository ?? WalletRepository.instance,
+        _settingsRepository = settingsRepository ?? SettingsRepository.instance,
+        _resolveBirthdayHeight = resolveBirthdayHeight {
+    _syncResultSubscription =
+        createSyncResultStream().listen(_enqueueSyncResult);
+  }
+
+  /// Results are written one at a time, in the order Rust sent them. Handling
+  /// them concurrently could let an older update overwrite lastSync after a
+  /// newer one, and [stop] could not tell when the last write has finished.
+  void _enqueueSyncResult(StateUpdate event) {
+    _pendingResults = _pendingResults
+        .then((_) => _onSyncResult(event))
+        .catchError((Object e, StackTrace st) {
+      Logger().e('[$_logTag] failed to process sync result: $e',
+          error: e, stackTrace: st);
+    });
   }
 
   Future<void> _onSyncResult(StateUpdate event) async {
+    if (_stopped) {
+      Logger().i(
+          '[$_logTag] engine stopped, dropping sync result for block ${event.blkheight}');
+      return;
+    }
+
     // Process found outputs (new UTXOs we own)
     for (final found in event.foundOutputs) {
       // first, insert the transaction data in the known transactions table
@@ -110,12 +163,29 @@ class SyncEngine {
     }
   }
 
+  /// Unwinds [trySync] if [stop] has been called. Call it right before every
+  /// write, with no `await` in between, so that no write starts after [stop].
+  void _throwIfStopped() {
+    if (_stopped) throw _SyncStopped();
+  }
+
   Future<void> trySync() async {
+    if (_stopped) {
+      Logger().i('[$_logTag] engine stopped, skipping');
+      return;
+    }
     if (_isSyncing) {
       Logger().i('[$_logTag] sync already in progress, skipping');
       return;
     }
     _isSyncing = true;
+
+    // Read the sync epoch before doing anything else. If [stop] interrupts
+    // the sync from here on, Rust will refuse to start the scan, even when the
+    // interrupt lands after syncToHeight has been called.
+    final epoch = SpWallet.syncEpoch();
+    var started = false;
+
     try {
       final wallet = await _walletRepository.readWallet();
       if (wallet == null) {
@@ -124,9 +194,8 @@ class SyncEngine {
       }
 
       final network = await _walletRepository.readNetwork();
-      final settings = SettingsRepository.instance;
-      final blindbitUrl =
-          await settings.getBlindbitUrl() ?? network.defaultBlindbitUrl;
+      final blindbitUrl = await _settingsRepository.getBlindbitUrl() ??
+          network.defaultBlindbitUrl;
 
       final correctNetwork =
           await checkNetwork(blindbitUrl: blindbitUrl, network: network);
@@ -140,6 +209,9 @@ class SyncEngine {
 
       if (lastSync == null) {
         lastSync = await _heightFromBirthday(network);
+        // The wallet may have been wiped while the birthday was resolved.
+        // Writing now would leave a stale lastSync behind for the next wallet.
+        _throwIfStopped();
         await _walletRepository.saveLastSync(lastSync);
         Logger()
             .i('[$_logTag] initialized lastSync to birthday height $lastSync');
@@ -150,11 +222,13 @@ class SyncEngine {
         return;
       }
 
+      final dustLimit =
+          await _settingsRepository.getDustLimit() ?? defaultDustLimit;
+
+      _throwIfStopped();
       Logger().i('[$_logTag] syncing $lastSync -> $tip');
-
-      final dustLimit = await settings.getDustLimit() ?? defaultDustLimit;
-
       onSyncStarted(lastSync + 1, tip);
+      started = true;
 
       final unconfirmedSpentOutpoints =
           await _transactionsRepository.getUnconfirmedSpentOutpoints();
@@ -165,15 +239,24 @@ class SyncEngine {
         ...unspentOutpoints
       ];
 
+      _throwIfStopped();
       await wallet.syncToHeight(
           fromHeight: lastSync + 1,
           toHeight: tip,
           blindbitUrl: blindbitUrl,
           dustLimit: BigInt.from(dustLimit),
-          ownedOutpoints: ownedOutpoints);
+          ownedOutpoints: ownedOutpoints,
+          epoch: epoch);
 
-      Logger().i('[$_logTag] sync complete, tip=$tip');
+      if (_stopped) {
+        Logger().i('[$_logTag] sync interrupted');
+      } else {
+        Logger().i('[$_logTag] sync complete, tip=$tip');
+      }
       onSyncComplete(true);
+    } on _SyncStopped {
+      Logger().i('[$_logTag] sync stopped before completion');
+      if (started) onSyncComplete(false);
     } catch (e) {
       Logger().e('[$_logTag] sync error: $e');
       onSyncComplete(false);
@@ -187,7 +270,7 @@ class SyncEngine {
   /// Waits until any active [trySync] call has fully unwound, including its
   /// [onSyncComplete] callback. Returns immediately if idle.
   ///
-  /// [timeout] guards against Rust taking too long to honour [interruptSync].
+  /// [timeout] guards against Rust taking too long to honour an interrupt.
   Future<void> waitForIdle({
     Duration timeout = const Duration(seconds: 5),
   }) {
@@ -196,7 +279,41 @@ class SyncEngine {
     return _idleCompleter!.future.timeout(timeout, onTimeout: () {});
   }
 
-  Future<int> _heightFromBirthday(network) async {
+  /// Stops this engine for good, and interrupts the running sync, if any.
+  ///
+  /// Unless [wait] is false, the returned future completes once the running
+  /// [trySync] has unwound and the sync result being written (if any) has
+  /// been stored. From then on, the engine writes nothing more to storage:
+  /// [trySync] returns immediately and later sync results are dropped.
+  ///
+  /// [timeout] bounds each of the two waits. Even when it expires, the engine
+  /// does not start any new write after this call.
+  ///
+  /// Calling [stop] again is safe: it only waits again.
+  Future<void> stop({
+    bool wait = true,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    if (!_stopped) {
+      _stopped = true;
+      // Interrupt even when idle: this also cancels a scan that trySync has
+      // prepared but Rust has not started yet. Only do it once: the interrupt
+      // is process-wide, so repeating it later could cancel a sync started
+      // by another engine in the meantime.
+      SpWallet.interruptSync();
+    }
+    if (!wait) return;
+
+    await waitForIdle(timeout: timeout);
+    await _pendingResults.timeout(timeout, onTimeout: () {
+      Logger().w('[$_logTag] timed out waiting for sync results to be stored');
+    });
+  }
+
+  Future<int> _heightFromBirthday(Network network) async {
+    final override = _resolveBirthdayHeight;
+    if (override != null) return override(network);
+
     final birthday = await _walletRepository.readBirthday() ?? defaultBirthday;
     final mempoolApi = MempoolApiRepository(network: network);
     final block = await mempoolApi.getBlockFromTimestamp(birthday.toSeconds());
@@ -204,6 +321,7 @@ class SyncEngine {
   }
 
   void dispose() {
+    _stopped = true;
     _syncResultSubscription.cancel();
   }
 }
