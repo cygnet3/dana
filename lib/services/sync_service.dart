@@ -21,6 +21,9 @@ class SyncService {
 
   bool _callbacksRegistered = false;
 
+  // completed when the background isolate answers a [bgKeyStop] request
+  Completer<void>? _backgroundStopped;
+
   // in case we are doing in-process syncing
   InProcessSyncService? _inProcessSyncService;
 
@@ -75,6 +78,11 @@ class SyncService {
       unawaited(onFatalError());
     }
 
+    if (data[bgKeyStopped] == true) {
+      final stopped = _backgroundStopped;
+      if (stopped != null && !stopped.isCompleted) stopped.complete();
+    }
+
     // sync progress update
     if (data.containsKey(bgKeyStartHeight) &&
         data.containsKey(bgKeyEndHeight)) {
@@ -93,21 +101,41 @@ class SyncService {
     }
   }
 
+  /// Stops syncing. Once this completes, the sync engine no longer writes to
+  /// storage, so wallet data can safely be wiped or reset.
+  ///
+  /// Waiting for the progress bar is not enough for that: a sync that is
+  /// still preparing (checking the network, resolving the birthday) has no
+  /// progress bar yet, but will write lastSync once it gets there.
   Future<void> stop() async {
     _chainState.stopChainPoller();
     if (_inProcessSyncService != null) {
-      // In-process path: SpWallet.interruptSync() targets the correct (main) isolate.
-      await _syncProgress.interruptSync();
+      await _inProcessSyncService!.stop();
       _inProcessSyncService!.dispose();
       _inProcessSyncService = null;
     } else {
-      // Foreground-service path: the sync runs in the BG isolate, so we must
-      // send the interrupt via IPC and let it call SpWallet.interruptSync() there.
-      // Wait for the resulting bgKeyComplete before stopping the service so the
-      // BG isolate can finish cleanly rather than being killed mid-sync.
-      FlutterForegroundTask.sendDataToTask({bgKeyInterrupt: true});
+      // Foreground-service path: the engine lives in the BG isolate, so ask it
+      // to stop via IPC and wait for its answer before stopping the service.
+      // This also lets the BG isolate finish cleanly rather than being killed
+      // mid-sync.
+      await _stopBackgroundEngine();
+      // the engine sends bgKeyComplete before bgKeyStopped, so this normally
+      // returns at once; it guards against a lost message
       await _syncProgress.waitForCompletion();
       await ForegroundSyncService.stop();
     }
+  }
+
+  Future<void> _stopBackgroundEngine() async {
+    if (!await FlutterForegroundTask.isRunningService) return;
+
+    final stopped = Completer<void>();
+    _backgroundStopped = stopped;
+    FlutterForegroundTask.sendDataToTask({bgKeyStop: true});
+    // the BG engine bounds its own wait, this is only a fallback
+    await stopped.future.timeout(const Duration(seconds: 15), onTimeout: () {
+      Logger().w('Timed out waiting for the background sync engine to stop');
+    });
+    _backgroundStopped = null;
   }
 }

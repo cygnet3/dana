@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:danawallet/generated/rust/api/stream.dart';
-import 'package:danawallet/generated/rust/api/wallet.dart';
 import 'package:flutter/material.dart';
 
 class SyncProgressState extends ChangeNotifier {
@@ -73,21 +72,13 @@ class SyncProgressState extends ChangeNotifier {
   }
 
   /// Waits for an active scan to complete or be interrupted, then returns.
-  /// Does not signal the interrupt itself — callers are responsible for doing
-  /// so through the appropriate channel (in-process or IPC).
+  /// Does not signal the interrupt itself: stopping a sync is done through
+  /// `SyncEngine.stop`, directly or via IPC.
   Future<void> waitForCompletion() async {
     if (!isSyncing) return;
     await _completer?.future.timeout(
       const Duration(seconds: 10),
       onTimeout: () => deactivate(true),
     );
-  }
-
-  /// Signals an in-process scan to stop and waits for it to finish.
-  /// Only correct to call when sync is running in the same Dart isolate.
-  Future<void> interruptSync() async {
-    if (!isSyncing) return;
-    SpWallet.interruptSync();
-    await waitForCompletion();
   }
 }
